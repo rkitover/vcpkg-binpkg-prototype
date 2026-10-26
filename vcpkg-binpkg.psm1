@@ -916,6 +916,17 @@ function InstallVcpkgPkgZip($zips) {
                     $entry.fullname,
                     $true
                 )
+
+                # ExtractToFile stamps the file with the entry's time, which is
+                # when the package was built on the server rather than when it
+                # arrived here. Everything downstream of an install compares
+                # mtimes: a build tree started after that build but before this
+                # install sees headers older than the objects compiled against
+                # the ones they just replaced, finds nothing to do, and links
+                # the new libraries against objects whose ABI has moved out
+                # from under them. Nothing reports it -- the build is quiet and
+                # the program crashes. Stamp it with the time it landed.
+                (gi -literalpath $entry.fullname).lastwritetime = get-date
             }
         }
 
