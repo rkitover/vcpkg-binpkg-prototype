@@ -222,6 +222,29 @@ function read_port_control_file([string]$package) {
     $control
 }
 
+# Write a package's metadata member as plain UTF-8 with no byte order mark.
+#
+# These were written with `> $file`, which is Out-File, which is UTF-16LE with
+# a BOM under Windows PowerShell and UTF-8 under PowerShell 7 -- so the same
+# package came out differently depending on which one packed it, and a CONTROL
+# member of fifteen ASCII characters took thirty-four bytes. Nothing has read
+# one wrong yet only because both readers here are StreamReader, which sniffs
+# the mark; anything else looking inside a package would get UTF-16 and no
+# warning.
+#
+# LF rather than the platform's newline, for the same reason: what goes in a
+# package should not depend on where it was packed. Both readers take a
+# carriage return or not, and a package written either way still reads.
+#
+# No lines is an empty file rather than a bare newline: the SYMLINKS member is
+# added only when the file has something in it, and a newline would put an
+# empty one in every package that has no links.
+function write_pkg_member([string]$path, [string[]]$lines) {
+    $text = $(if ($lines) { ($lines -join "`n") + "`n" } else { '' })
+
+    [IO.File]::WriteAllText($path, $text, (new-object Text.UTF8Encoding $false))
+}
+
 function WriteVcpkgPkgZip {
     param(
         [validatescript({
@@ -264,7 +287,7 @@ function WriteVcpkgPkgZip {
     # Make CONTROL file.
     $control_file = new-temporaryfile
 
-    &{foreach ($entry in $status_entries) {
+    write_pkg_member $control_file @(&{foreach ($entry in $status_entries) {
         "Feature: " + $entry.Feature
 
         foreach ($key in 'Version', 'Depends', 'Abi', 'Description') {
@@ -285,7 +308,7 @@ function WriteVcpkgPkgZip {
         }
 
         ''
-    }} > $control_file
+    }})
     
     $zip_file = (split-path -leaf $file_list) -replace '\.list$',''
     
@@ -314,7 +337,7 @@ function WriteVcpkgPkgZip {
 
     $symlinks_file = new-temporaryfile
 
-    &{foreach ($file in $files) {
+    write_pkg_member $symlinks_file @(&{foreach ($file in $files) {
         if ($link_target = (gi $file -ea ignore).linktarget) {
             $file
             $link_target
@@ -322,7 +345,7 @@ function WriteVcpkgPkgZip {
         }
 
         add_zip_entry $zip $file $file
-    }} > $symlinks_file
+    }})
 
     if ((gi $symlinks_file).length -gt 0) {
         add_zip_entry $zip $symlinks_file 'SYMLINKS'
